@@ -8,6 +8,8 @@ import { ml_dsa65 } from "./ml-dsa.bundle.mjs";
       const FORMAT_PREFIX = "PALIMPSEST:v1:";
       const FORMAT_PREFIX_V2 = "PALIMPSEST:v2:";
       const PQ_FORMAT_PREFIX = "PALIMPSEST:PQ:v1:";
+      const KEY_BACKUP_FORMAT = "PALIMPSEST:KEYBACKUP:v1";
+      const KEY_BACKUP_MAX_BYTES = 65536;
       const PQ_KDF_INFO = "Palimpsest PQC v1 AES-256-GCM";
       const PQ_ALGORITHMS = {
         kem: "ML-KEM-768",
@@ -39,6 +41,7 @@ import { ml_dsa65 } from "./ml-dsa.bundle.mjs";
       const pqKeyTwo = document.getElementById("pq-key-two");
       const pqKeyOneLabel = document.getElementById("pq-key-one-label");
       const pqKeyTwoLabel = document.getElementById("pq-key-two-label");
+      const pqFingerprint = document.getElementById("pq-fingerprint");
       const pqGuidance = document.getElementById("pq-guidance");
       const algorithmName = document.getElementById("algorithm-name");
       const algorithmDetail = document.getElementById("algorithm-detail");
@@ -53,7 +56,13 @@ import { ml_dsa65 } from "./ml-dsa.bundle.mjs";
       const showKey = document.getElementById("show-key");
       const generateKeysButton = document.getElementById("generate-keys");
       const generatedKeys = document.getElementById("generated-keys");
+      const backupPassphrase = document.getElementById("key-backup-passphrase");
+      const backupPassphraseConfirm = document.getElementById("key-backup-confirm");
+      const downloadKeyBackupButton = document.getElementById("download-key-backup");
+      const restoreKeyBackupButton = document.getElementById("restore-key-backup");
+      const keyBackupFile = document.getElementById("key-backup-file");
       let mode = "encrypt";
+      let fingerprintRevision = 0;
 
       function setMessage(message, kind) {
         status.textContent = message;
@@ -110,11 +119,18 @@ import { ml_dsa65 } from "./ml-dsa.bundle.mjs";
           ? "Paste your private signing key"
           : "Paste the sender's trusted public key";
         pqGuidance.textContent = encrypting
-          ? "Encrypt to the recipient's ML-KEM public key and sign with your ML-DSA private key. The package includes your signing public key."
-          : "Decrypt with your ML-KEM private key and verify with the sender's ML-DSA public key. Compare that public key with the sender through a trusted channel.";
+          ? "Encrypt to the recipient's ML-KEM public key and sign with your ML-DSA private key. Compare the recipient key fingerprint through a separate trusted channel."
+          : "Decrypt with your ML-KEM private key and verify using the sender's ML-DSA public key. Compare its displayed fingerprint through a separate trusted channel.";
         pqGuidance.textContent += " Cryptography code is bundled with this page; no crypto code is loaded from a CDN.";
         sampleButton.hidden = !encrypting;
         result.value = "";
+        if (postQuantum) {
+          updatePqFingerprint();
+        } else {
+          fingerprintRevision += 1;
+          pqFingerprint.hidden = true;
+          pqFingerprint.textContent = "";
+        }
         if (!postQuantum) {
           setMessage(encrypting
             ? "Use a unique passphrase of at least 16 characters and keep it somewhere safe. It cannot be recovered."
@@ -150,6 +166,47 @@ import { ml_dsa65 } from "./ml-dsa.bundle.mjs";
           throw new Error(label + " has an incorrect length. Check that you copied the complete key or message.");
         }
         return bytes;
+      }
+
+      function equalBytes(left, right) {
+        return left.length === right.length && left.every((byte, index) => byte === right[index]);
+      }
+
+      async function fingerprint(bytes) {
+        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+        return Array.from(digest, byte => byte.toString(16).padStart(2, "0"))
+          .join("")
+          .match(/.{4}/g)
+          .join(" ");
+      }
+
+      async function updatePqFingerprint() {
+        const revision = ++fingerprintRevision;
+        const kemPublicKey = mode === "pq-encrypt";
+        const value = kemPublicKey ? pqKeyOne.value : pqKeyTwo.value;
+        const label = kemPublicKey ? "ML-KEM-768" : "ML-DSA-65";
+        if (!value.trim()) {
+          pqFingerprint.hidden = true;
+          pqFingerprint.textContent = "";
+          return;
+        }
+        pqFingerprint.hidden = false;
+        pqFingerprint.textContent = "Calculating public-key fingerprint…";
+        try {
+          const bytes = requireLength(
+            base64ToBytes(value),
+            kemPublicKey ? 1184 : 1952,
+            "The " + label + " public key"
+          );
+          const valueFingerprint = await fingerprint(bytes);
+          if (revision !== fingerprintRevision) return;
+          pqFingerprint.textContent = label + " public-key SHA-256 fingerprint: " + valueFingerprint;
+        } catch (error) {
+          if (revision !== fingerprintRevision) return;
+          pqFingerprint.textContent = error instanceof Error
+            ? "Fingerprint unavailable: " + error.message
+            : "Fingerprint unavailable. Check the public key.";
+        }
       }
 
       async function deriveKey(secret, salt, iterations) {
@@ -363,6 +420,72 @@ import { ml_dsa65 } from "./ml-dsa.bundle.mjs";
         await navigator.clipboard.writeText(value);
       }
 
+      async function restoreKeyBackup(file) {
+        if (file.size > KEY_BACKUP_MAX_BYTES) {
+          throw new Error("The backup file is larger than expected.");
+        }
+        let envelope;
+        try {
+          envelope = JSON.parse(await file.text());
+        } catch (error) {
+          throw new Error("The backup file is not valid JSON.");
+        }
+        if (!envelope || envelope.format !== KEY_BACKUP_FORMAT ||
+            envelope.kdf !== "PBKDF2-SHA-256" ||
+            envelope.cipher !== "AES-256-GCM" ||
+            envelope.iterations !== ITERATIONS ||
+            typeof envelope.salt !== "string" ||
+            typeof envelope.iv !== "string" ||
+            typeof envelope.data !== "string") {
+          throw new Error("The file is not a supported Palimpsest key backup.");
+        }
+        const salt = requireLength(base64ToBytes(envelope.salt), 16, "The backup salt");
+        const iv = requireLength(base64ToBytes(envelope.iv), 12, "The backup nonce");
+        const ciphertext = base64ToBytes(envelope.data);
+        if (ciphertext.length < 16) throw new Error("The backup file is damaged or incomplete.");
+        const key = await deriveKey(backupPassphrase.value, salt, envelope.iterations);
+        const plaintext = await crypto.subtle.decrypt(
+          {
+            name: "AES-GCM",
+            iv,
+            additionalData: encoder.encode(KEY_BACKUP_FORMAT + ":" + envelope.iterations)
+          },
+          key,
+          ciphertext
+        );
+        let keys;
+        try {
+          keys = JSON.parse(decoder.decode(plaintext));
+        } catch (error) {
+          throw new Error("The decrypted backup contents are damaged.");
+        }
+        if (!keys || typeof keys.kemPublic !== "string" ||
+            typeof keys.kemPrivate !== "string" ||
+            typeof keys.dsaPublic !== "string" ||
+            typeof keys.dsaPrivate !== "string") {
+          throw new Error("The decrypted backup does not contain both key pairs.");
+        }
+        const kemPublic = requireLength(base64ToBytes(keys.kemPublic), 1184, "The backup ML-KEM-768 public key");
+        const kemPrivate = requireLength(base64ToBytes(keys.kemPrivate), 2400, "The backup ML-KEM-768 private key");
+        const dsaPublic = requireLength(base64ToBytes(keys.dsaPublic), 1952, "The backup ML-DSA-65 public key");
+        const dsaPrivate = requireLength(base64ToBytes(keys.dsaPrivate), 4032, "The backup ML-DSA-65 private key");
+        if (!equalBytes(pqLibrary.mlKem.getPublicKey(kemPrivate), kemPublic) ||
+            !equalBytes(pqLibrary.mlDsa.getPublicKey(dsaPrivate), dsaPublic)) {
+          throw new Error("The public and private keys in the backup do not match.");
+        }
+        document.getElementById("kem-public-key").value = bytesToBase64(kemPublic);
+        document.getElementById("kem-private-key").value = bytesToBase64(kemPrivate);
+        document.getElementById("dsa-public-key").value = bytesToBase64(dsaPublic);
+        document.getElementById("dsa-private-key").value = bytesToBase64(dsaPrivate);
+        document.getElementById("kem-public-fingerprint").textContent =
+          "SHA-256 public-key fingerprint: " + await fingerprint(kemPublic);
+        document.getElementById("dsa-public-fingerprint").textContent =
+          "SHA-256 public-key fingerprint: " + await fingerprint(dsaPublic);
+        generatedKeys.hidden = false;
+        downloadKeyBackupButton.disabled = false;
+        if (isPqMode(mode)) updatePqFingerprint();
+      }
+
       tabs.forEach((tab, index) => {
         tab.element.addEventListener("click", () => setMode(tab.mode));
         tab.element.addEventListener("keydown", event => {
@@ -373,6 +496,9 @@ import { ml_dsa65 } from "./ml-dsa.bundle.mjs";
           }
         });
       });
+
+      pqKeyOne.addEventListener("input", updatePqFingerprint);
+      pqKeyTwo.addEventListener("input", updatePqFingerprint);
 
       sampleButton.addEventListener("click", () => {
         source.value = "There is geometry in the humming of the strings.\n— Pythagoras";
@@ -418,6 +544,7 @@ import { ml_dsa65 } from "./ml-dsa.bundle.mjs";
 
       generateKeysButton.addEventListener("click", async () => {
         generateKeysButton.disabled = true;
+        downloadKeyBackupButton.disabled = true;
         setMessage("Generating key pairs in this browser…", "");
         try {
           const kemKeys = pqLibrary.mlKem.keygen();
@@ -426,12 +553,123 @@ import { ml_dsa65 } from "./ml-dsa.bundle.mjs";
           document.getElementById("kem-private-key").value = bytesToBase64(kemKeys.secretKey);
           document.getElementById("dsa-public-key").value = bytesToBase64(dsaKeys.publicKey);
           document.getElementById("dsa-private-key").value = bytesToBase64(dsaKeys.secretKey);
+          document.getElementById("kem-public-fingerprint").textContent =
+            "SHA-256 public-key fingerprint: " + await fingerprint(kemKeys.publicKey);
+          document.getElementById("dsa-public-fingerprint").textContent =
+            "SHA-256 public-key fingerprint: " + await fingerprint(dsaKeys.publicKey);
           generatedKeys.hidden = false;
-          setMessage("Key pairs generated in this browser. Save private keys securely before closing the page.", "success");
+          downloadKeyBackupButton.disabled = false;
+          setMessage("Key pairs generated in this browser. Download an encrypted backup or save the private keys before closing the page.", "success");
         } catch (error) {
           setMessage("Key generation failed. " + (error instanceof Error ? error.message : ""), "error");
         } finally {
           generateKeysButton.disabled = false;
+          downloadKeyBackupButton.disabled = generatedKeys.hidden;
+        }
+      });
+
+      restoreKeyBackupButton.addEventListener("click", () => {
+        if (!backupPassphrase.value) {
+          setMessage("Enter the backup passphrase, then select the backup file.", "error");
+          backupPassphrase.focus();
+          return;
+        }
+        keyBackupFile.click();
+      });
+
+      keyBackupFile.addEventListener("change", async () => {
+        const file = keyBackupFile.files && keyBackupFile.files[0];
+        if (!file) return;
+        if (!backupPassphrase.value) {
+          setMessage("Enter the backup passphrase to restore these keys.", "error");
+          backupPassphrase.focus();
+          keyBackupFile.value = "";
+          return;
+        }
+        restoreKeyBackupButton.disabled = true;
+        setMessage("Decrypting the local key backup…", "");
+        try {
+          await restoreKeyBackup(file);
+          setMessage("Keys restored in this browser. Keep the displayed private keys secret.", "success");
+        } catch (error) {
+          if (error && error.name === "OperationError") {
+            setMessage("Backup decryption failed. Check the passphrase and backup file.", "error");
+          } else {
+            setMessage(error instanceof Error ? error.message : "Could not restore the key backup.", "error");
+          }
+        } finally {
+          backupPassphrase.value = "";
+          backupPassphraseConfirm.value = "";
+          keyBackupFile.value = "";
+          restoreKeyBackupButton.disabled = false;
+        }
+      });
+
+      downloadKeyBackupButton.addEventListener("click", async () => {
+        const backupSecret = backupPassphrase.value;
+        if (backupSecret.length < MIN_PASSPHRASE_LENGTH) {
+          setMessage("Use a backup passphrase of at least 16 characters.", "error");
+          backupPassphrase.focus();
+          return;
+        }
+        if (backupSecret !== backupPassphraseConfirm.value) {
+          setMessage("The backup passphrases do not match.", "error");
+          backupPassphraseConfirm.focus();
+          return;
+        }
+        downloadKeyBackupButton.disabled = true;
+        setMessage("Encrypting the private keys for backup…", "");
+        try {
+          const kemPublic = requireLength(base64ToBytes(document.getElementById("kem-public-key").value), 1184, "The ML-KEM-768 public key");
+          const kemPrivate = requireLength(base64ToBytes(document.getElementById("kem-private-key").value), 2400, "The ML-KEM-768 private key");
+          const dsaPublic = requireLength(base64ToBytes(document.getElementById("dsa-public-key").value), 1952, "The ML-DSA-65 public key");
+          const dsaPrivate = requireLength(base64ToBytes(document.getElementById("dsa-private-key").value), 4032, "The ML-DSA-65 private key");
+          if (!equalBytes(pqLibrary.mlKem.getPublicKey(kemPrivate), kemPublic) ||
+              !equalBytes(pqLibrary.mlDsa.getPublicKey(dsaPrivate), dsaPublic)) {
+            throw new Error("The public and private keys do not match.");
+          }
+          const salt = crypto.getRandomValues(new Uint8Array(16));
+          const iv = crypto.getRandomValues(new Uint8Array(12));
+          const key = await deriveKey(backupSecret, salt, ITERATIONS);
+          const keyData = encoder.encode(JSON.stringify({
+            kemPublic: bytesToBase64(kemPublic),
+            kemPrivate: bytesToBase64(kemPrivate),
+            dsaPublic: bytesToBase64(dsaPublic),
+            dsaPrivate: bytesToBase64(dsaPrivate)
+          }));
+          const ciphertext = await crypto.subtle.encrypt(
+            {
+              name: "AES-GCM",
+              iv,
+              additionalData: encoder.encode(KEY_BACKUP_FORMAT + ":" + ITERATIONS)
+            },
+            key,
+            keyData
+          );
+          const envelope = {
+            format: KEY_BACKUP_FORMAT,
+            kdf: "PBKDF2-SHA-256",
+            iterations: ITERATIONS,
+            cipher: "AES-256-GCM",
+            salt: bytesToBase64(salt),
+            iv: bytesToBase64(iv),
+            data: bytesToBase64(new Uint8Array(ciphertext))
+          };
+          const url = URL.createObjectURL(new Blob([JSON.stringify(envelope, null, 2)], { type: "application/json" }));
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = "palimpsest-encrypted-key-backup.json";
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+          setMessage("Encrypted backup downloaded. Store the file and its passphrase separately.", "success");
+        } catch (error) {
+          setMessage(error instanceof Error ? error.message : "Could not create the encrypted key backup.", "error");
+        } finally {
+          backupPassphrase.value = "";
+          backupPassphraseConfirm.value = "";
+          downloadKeyBackupButton.disabled = generatedKeys.hidden;
         }
       });
 

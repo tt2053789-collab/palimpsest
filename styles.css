@@ -377,6 +377,63 @@
 
     .generated-key { display: grid; gap: 6px; margin-top: 10px; }
     .generated-key textarea { min-height: 55px; }
+    .key-fingerprint {
+      margin: 0;
+      color: var(--gold-light);
+      font-size: 10px;
+      line-height: 1.6;
+      overflow-wrap: anywhere;
+    }
+    .key-backup {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
+    }
+    .key-backup h3 {
+      margin: 0 0 8px;
+      color: var(--gold-light);
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .key-backup > p {
+      margin: 0 0 12px;
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 1.6;
+    }
+    .key-backup-fields {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .key-backup-fields label {
+      display: block;
+      margin-bottom: 6px;
+      color: #c7c3b7;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: .04em;
+    }
+    .key-backup-fields input {
+      width: 100%;
+      min-width: 0;
+      padding: 9px;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      color: var(--paper);
+      background: rgba(17, 19, 17, .45);
+      font: inherit;
+      font-size: 11px;
+    }
+    .key-backup-fields input:focus { border-color: var(--gold); outline: 0; }
+    .key-backup-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .key-backup-actions .primary-button { min-height: 36px; }
+    .key-backup-actions .primary-button:disabled { opacity: .5; cursor: not-allowed; }
     .pq-warning { margin: 12px 0 0; color: #d3ac83; }
     .citation { color: #a9a596; }
     .pq-guidance { margin: 11px 0 0; color: var(--muted); font-size: 10px; line-height: 1.6; }
@@ -469,7 +526,7 @@
       .workspace-head { align-items: flex-start; flex-direction: column; gap: 14px; }
       .tabs { width: 100%; }
       .tab { padding: 9px 4px; font-size: 10px; }
-      .fields, .pq-fields, .key-generate-grid { grid-template-columns: 1fr; }
+      .fields, .pq-fields, .key-generate-grid, .key-backup-fields { grid-template-columns: 1fr; }
       textarea { min-height: 145px; }
       .primary-button { width: 100%; }
       .trust-row { justify-content: flex-start; padding: 0 3px; }

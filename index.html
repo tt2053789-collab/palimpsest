@@ -98,12 +98,13 @@
               <textarea id="pq-key-two" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste your private signing key"></textarea>
             </div>
           </div>
+          <p class="key-fingerprint" id="pq-fingerprint" aria-live="polite" hidden></p>
           <p class="pq-guidance" id="pq-guidance" hidden></p>
           <p class="message" id="status-message" role="status" aria-live="polite">Use a unique passphrase of at least 16 characters and keep it somewhere safe. It cannot be recovered.</p>
           <details class="key-tools">
             <summary>Generate ML-KEM and ML-DSA key pairs</summary>
             <div class="key-tools-content">
-              <p>Generate one ML-KEM-768 pair for receiving messages and one ML-DSA-65 pair for signing. Share only public keys. Keep private keys secret and backed up; they are not saved by this page.</p>
+              <p>Generate one ML-KEM-768 pair for receiving messages and one ML-DSA-65 pair for signing. Share only public keys. Private keys are not stored between visits; use the encrypted backup below if you need to restore them.</p>
               <button class="primary-button" id="generate-keys" type="button">Generate key pairs</button>
               <div class="key-generate-grid" id="generated-keys" hidden>
                 <section class="key-pair" aria-labelledby="kem-pair-heading">
@@ -111,6 +112,7 @@
                   <div class="generated-key">
                     <label for="kem-public-key">Public key — share with senders</label>
                     <textarea id="kem-public-key" readonly spellcheck="false"></textarea>
+                    <p class="key-fingerprint" id="kem-public-fingerprint"></p>
                     <button class="text-button copy-generated-key" type="button" data-copy="kem-public-key">Copy public key</button>
                   </div>
                   <div class="generated-key">
@@ -124,6 +126,7 @@
                   <div class="generated-key">
                     <label for="dsa-public-key">Public key — share for verification</label>
                     <textarea id="dsa-public-key" readonly spellcheck="false"></textarea>
+                    <p class="key-fingerprint" id="dsa-public-fingerprint"></p>
                     <button class="text-button copy-generated-key" type="button" data-copy="dsa-public-key">Copy public key</button>
                   </div>
                   <div class="generated-key">
@@ -133,6 +136,25 @@
                   </div>
                 </section>
               </div>
+              <section class="key-backup" aria-labelledby="key-backup-heading">
+                <h3 id="key-backup-heading">Encrypted offline key backup</h3>
+                <p>The backup file is encrypted in this browser and is not uploaded. Use a unique backup passphrase of at least 16 characters, and store it separately from the file. Losing it means losing access to the keys.</p>
+                <div class="key-backup-fields">
+                  <div>
+                    <label for="key-backup-passphrase">Backup passphrase</label>
+                    <input id="key-backup-passphrase" type="password" autocomplete="new-password" placeholder="At least 16 characters">
+                  </div>
+                  <div>
+                    <label for="key-backup-confirm">Confirm backup passphrase (for download)</label>
+                    <input id="key-backup-confirm" type="password" autocomplete="new-password" placeholder="Enter it again">
+                  </div>
+                </div>
+                <div class="key-backup-actions">
+                  <button class="primary-button" id="download-key-backup" type="button" disabled>Download encrypted backup</button>
+                  <button class="text-button" id="restore-key-backup" type="button">Restore from backup file</button>
+                  <input id="key-backup-file" type="file" accept=".json,application/json" hidden>
+                </div>
+              </section>
               <p class="pq-warning">@noble/post-quantum v0.7.1 is bundled locally under the MIT license, so the app does not load cryptography code from a third-party CDN at runtime. This app and its cryptographic implementation have not had an independent security audit. <a class="citation" href="https://github.com/paulmillr/noble-post-quantum" target="_blank" rel="noopener noreferrer">Source and license</a>.</p>
             </div>
           </details>
